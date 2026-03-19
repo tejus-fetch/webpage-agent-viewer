@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UI Preview</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #141418;
+      color: #e8e8ec;
+    }
+
+    .frame-wrap {
+      min-height: 100vh;
+      position: relative;
+    }
+
+    .frame-wrap iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #fff;
+    }
+
+    .state {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem;
+      text-align: center;
+      max-width: 28rem;
+      margin: 0 auto;
+    }
+
+    .state h1 {
+      margin: 0 0 0.75rem;
+      font-size: 1.35rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .state p {
+      margin: 0;
+      color: #9898a8;
+      font-size: 0.95rem;
+      line-height: 1.5;
+    }
+
+    .state.expired h1 {
+      color: #f0a050;
+    }
+
+    .state.error h1 {
+      color: #f87171;
+    }
+
+    .state.loading h1 {
+      color: #a8a8b8;
+    }
+
+    .icon {
+      font-size: 2.5rem;
+      margin-bottom: 0.5rem;
+      line-height: 1;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="frame-wrap">
+    <div class="state error" id="state">
+      <div class="icon" id="icon" aria-hidden="true">🔗</div>
+      <h1 id="title">Invalid preview link</h1>
+      <p id="detail">Open this page using the preview link from your app. The link includes a time-limited signature.
+      </p>
+    </div>
+    <iframe id="content" title="Preview" hidden></iframe>
+  </div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var stateEl = document.getElementById('state');
+      var titleEl = document.getElementById('title');
+      var detailEl = document.getElementById('detail');
+      var iconEl = document.getElementById('icon');
+      var frame = document.getElementById('content');
+
+      function showState(kind, icon, title, detail) {
+        stateEl.hidden = false;
+        frame.hidden = true;
+        stateEl.className = 'state ' + (kind || '');
+        iconEl.textContent = icon;
+        titleEl.textContent = title;
+        detailEl.textContent = detail;
+      }
+
+      function scrollIframeToFragment(doc, hash) {
+        if (!doc || !hash) return;
+        var frag = hash.replace(/^#/, '');
+        if (!frag) {
+          (doc.documentElement || doc.body).scrollTop = 0;
+          if (doc.body) doc.body.scrollTop = 0;
+          return;
+        }
+        try {
+          frag = decodeURIComponent(frag);
+        } catch (e) { /* keep raw */ }
+        var el = doc.getElementById(frag);
+        if (!el && doc.querySelector) {
+          try {
+            el = doc.querySelector('[name="' + frag.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]');
+          } catch (err) { /* invalid name */ }
+        }
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+
+      function attachIframeAnchorHandling() {
+        function onFrameLoad() {
+          var doc = frame.contentDocument;
+          if (!doc) return;
+          doc.addEventListener(
+            'click',
+            function (e) {
+              var a = e.target && e.target.closest && e.target.closest('a[href]');
+              if (!a) return;
+              var href = a.getAttribute('href');
+              if (!href || href.charAt(0) !== '#') return;
+              if (/^#[^#]*$/.test(href) === false) return;
+              e.preventDefault();
+              scrollIframeToFragment(doc, href);
+            },
+            true
+          );
+          requestAnimationFrame(function () {
+            scrollIframeToFragment(doc, location.hash);
+          });
+        }
+        frame.addEventListener('load', onFrameLoad);
+      }
+
+      function showPreview(html) {
+        stateEl.hidden = true;
+        frame.hidden = false;
+        frame.removeAttribute('src');
+        frame.srcdoc = html;
+      }
+
+      attachIframeAnchorHandling();
+      window.addEventListener('hashchange', function () {
+        if (frame.hidden) return;
+        var doc = frame.contentDocument;
+        if (doc) scrollIframeToFragment(doc, location.hash);
+      });
+
+      var signature = params.get('signature');
+      var cloud = params.get('cloud');
+      var api_key = params.get('api_key');
+      var timestamp = params.get('timestamp');
+      var public_id = params.get('public_id');
+      var format = params.get('format') || 'html';
+      var type = params.get('type') || 'private';
+      var expires_at = params.get('expires_at');
+
+      if (!signature || !cloud || !api_key || !timestamp || !public_id || !expires_at) {
+        return;
+      }
+
+      var exp = parseInt(expires_at, 10);
+      if (!isNaN(exp) && Math.floor(Date.now() / 1000) > exp) {
+        showState('expired', '⏱', 'Preview expired',
+          'This preview link is no longer valid. Generate a new preview from your app.');
+        return;
+      }
+
+      showState('loading', '…', 'Loading preview', 'One moment…');
+
+      var q = new URLSearchParams();
+      q.set('api_key', api_key);
+      q.set('timestamp', timestamp);
+      q.set('public_id', public_id);
+      q.set('format', format);
+      q.set('type', type);
+      q.set('expires_at', expires_at);
+      q.set('signature', signature);
+      var downloadUrl = 'https://api.cloudinary.com/v1_1/' + encodeURIComponent(cloud) + '/raw/download?' + q.toString();
+
+      fetch(downloadUrl, { mode: 'cors', cache: 'no-store' })
+        .then(function (res) {
+          if (res.status === 401 || res.status === 403) {
+            showState('expired', '⏱', 'Preview expired',
+              'This preview link has expired or is invalid. Open a fresh link from your app.');
+            return null;
+          }
+          if (res.status === 404) {
+            showState('error', '🔍', 'Preview not found',
+              "We couldn't find this preview. It may have been removed.");
+            return null;
+          }
+          if (!res.ok) {
+            showState('error', '⚠', 'Preview unavailable',
+              'Something went wrong loading this preview. Try again with a new link.');
+            return null;
+          }
+          return res.text();
+        })
+        .then(function (html) {
+          if (html != null) showPreview(html);
+        })
+        .catch(function () {
+          showState('error', '📡', "Couldn't load preview",
+            'Check your connection. If this keeps happening, the preview service may be blocking the browser (CORS). Try opening from your app again.');
+        });
+    })();
+  </script>
+</body>
+
+</html>
